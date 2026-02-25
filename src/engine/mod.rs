@@ -1,3 +1,3 @@
 mod regex;
 
-pub use regex::{compile, Match, Regex};
+pub use regex::{compile, FindAll, Match, Regex};
