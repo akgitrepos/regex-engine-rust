@@ -42,6 +42,16 @@ impl Parser {
     fn parse_alternation(&mut self, in_group: bool) -> Result<Node, CompileError> {
         let mut branches = Vec::new();
         let first = self.parse_concatenation(in_group)?;
+
+        if matches!(first, Node::Empty) && self.check(&TokenKind::Pipe) {
+            let pipe = self.current();
+            return Err(CompileError::new(
+                CompileErrorKind::EmptyAlternation,
+                pipe.span,
+                "empty alternation branch",
+            ));
+        }
+
         branches.push(first);
 
         while self.matches(&TokenKind::Pipe) {
@@ -512,6 +522,9 @@ mod tests {
     #[test]
     fn rejects_empty_alternation() {
         let err = parse_pattern("a|").expect_err("must fail");
+        assert_eq!(err.kind, CompileErrorKind::EmptyAlternation);
+
+        let err = parse_pattern("|a").expect_err("must fail");
         assert_eq!(err.kind, CompileErrorKind::EmptyAlternation);
     }
 
