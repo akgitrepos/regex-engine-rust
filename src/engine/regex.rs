@@ -1,4 +1,9 @@
-use crate::automata::{compile_pattern_to_nfa, longest_match_from, Nfa};
+use std::cell::RefCell;
+
+use crate::automata::{
+    compile_pattern_to_nfa, longest_match_from, longest_match_from_with_cache, CacheMetrics,
+    DfaCache, Nfa, StateKind, TransitionCondition,
+};
 use crate::error::CompileError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,6 +15,8 @@ pub struct Match {
 #[derive(Debug, Clone)]
 pub struct Regex {
     nfa: Nfa,
+    has_assertions: bool,
+    dfa_cache: RefCell<DfaCache>,
 }
 
 #[derive(Debug)]
@@ -22,7 +29,21 @@ pub struct FindAll<'r, 't> {
 
 pub fn compile(pattern: &str) -> Result<Regex, CompileError> {
     let nfa = compile_pattern_to_nfa(pattern)?;
-    Ok(Regex { nfa })
+    let has_assertions = nfa.states.iter().any(|state| match &state.kind {
+        StateKind::Transition(transition) => {
+            matches!(
+                transition.condition,
+                TransitionCondition::AssertStart | TransitionCondition::AssertEnd
+            )
+        }
+        _ => false,
+    });
+
+    Ok(Regex {
+        nfa,
+        has_assertions,
+        dfa_cache: RefCell::new(DfaCache::new(4096)),
+    })
 }
 
 impl Regex {
@@ -32,7 +53,14 @@ impl Regex {
 
     pub fn find_first(&self, text: &str) -> Option<Match> {
         for start in start_positions(text) {
-            if let Some(end) = longest_match_from(&self.nfa, text, start) {
+            let maybe_end = if self.has_assertions {
+                longest_match_from(&self.nfa, text, start)
+            } else {
+                let mut cache = self.dfa_cache.borrow_mut();
+                longest_match_from_with_cache(&self.nfa, text, start, Some(&mut cache))
+            };
+
+            if let Some(end) = maybe_end {
                 return Some(Match { start, end });
             }
         }
@@ -59,7 +87,14 @@ impl<'r, 't> Iterator for FindAll<'r, 't> {
 
         while self.cursor <= self.text.len() {
             let start = self.cursor;
-            if let Some(end) = longest_match_from(&self.regex.nfa, self.text, start) {
+            let maybe_end = if self.regex.has_assertions {
+                longest_match_from(&self.regex.nfa, self.text, start)
+            } else {
+                let mut cache = self.regex.dfa_cache.borrow_mut();
+                longest_match_from_with_cache(&self.regex.nfa, self.text, start, Some(&mut cache))
+            };
+
+            if let Some(end) = maybe_end {
                 let m = Match { start, end };
                 if end > start {
                     self.cursor = end;
@@ -80,6 +115,16 @@ impl<'r, 't> Iterator for FindAll<'r, 't> {
 
         self.done = true;
         None
+    }
+}
+
+impl Regex {
+    pub fn cache_metrics(&self) -> CacheMetrics {
+        self.dfa_cache.borrow().metrics()
+    }
+
+    pub fn clear_cache(&self) {
+        self.dfa_cache.borrow_mut().clear();
     }
 }
 
@@ -164,5 +209,19 @@ mod tests {
             matches,
             vec![Match { start: 0, end: 0 }, Match { start: 2, end: 2 }]
         );
+    }
+
+    #[test]
+    fn cache_metrics_increase_on_repeated_queries() {
+        let regex = compile("ab+").expect("compile success");
+        regex.clear_cache();
+
+        assert!(regex.is_match("abbbbbx"));
+        let after_first = regex.cache_metrics();
+        assert!(after_first.inserts > 0);
+
+        assert!(regex.is_match("abbbbbx"));
+        let after_second = regex.cache_metrics();
+        assert!(after_second.hits > after_first.hits);
     }
 }

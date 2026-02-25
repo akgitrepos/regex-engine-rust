@@ -1,8 +1,17 @@
 use crate::ast::{ClassItem, PredefinedClass};
 
-use super::{Nfa, StateId, StateKind, TransitionCondition};
+use super::{CacheKey, DfaCache, Nfa, StateId, StateKind, TransitionCondition};
 
 pub fn longest_match_from(nfa: &Nfa, text: &str, start: usize) -> Option<usize> {
+    longest_match_from_with_cache(nfa, text, start, None)
+}
+
+pub fn longest_match_from_with_cache(
+    nfa: &Nfa,
+    text: &str,
+    start: usize,
+    mut cache: Option<&mut DfaCache>,
+) -> Option<usize> {
     if start > text.len() || !text.is_char_boundary(start) {
         return None;
     }
@@ -16,23 +25,53 @@ pub fn longest_match_from(nfa: &Nfa, text: &str, start: usize) -> Option<usize> 
         let pos = start + offset;
         let next_pos = pos + ch.len_utf8();
 
-        let mut next_seeds = Vec::new();
-        for &state_id in &current {
-            let state = &nfa.states[state_id];
-            if let StateKind::Transition(transition) = &state.kind {
-                if is_consuming_match(&transition.condition, ch) {
-                    if let Some(out) = transition.out {
-                        next_seeds.push(out);
+        if let Some(cache_impl) = cache.as_deref_mut() {
+            let key = CacheKey {
+                states: current.clone(),
+                ch,
+            };
+            if let Some(cached_next) = cache_impl.get(&key) {
+                current = cached_next;
+            } else {
+                let mut next_seeds = Vec::new();
+                for &state_id in &current {
+                    let state = &nfa.states[state_id];
+                    if let StateKind::Transition(transition) = &state.kind {
+                        if is_consuming_match(&transition.condition, ch) {
+                            if let Some(out) = transition.out {
+                                next_seeds.push(out);
+                            }
+                        }
+                    }
+                }
+
+                if next_seeds.is_empty() {
+                    break;
+                }
+
+                current = epsilon_closure(nfa, &next_seeds, next_pos, text_len);
+                cache_impl.insert(key, current.clone());
+            }
+        } else {
+            let mut next_seeds = Vec::new();
+            for &state_id in &current {
+                let state = &nfa.states[state_id];
+                if let StateKind::Transition(transition) = &state.kind {
+                    if is_consuming_match(&transition.condition, ch) {
+                        if let Some(out) = transition.out {
+                            next_seeds.push(out);
+                        }
                     }
                 }
             }
+
+            if next_seeds.is_empty() {
+                break;
+            }
+
+            current = epsilon_closure(nfa, &next_seeds, next_pos, text_len);
         }
 
-        if next_seeds.is_empty() {
-            break;
-        }
-
-        current = epsilon_closure(nfa, &next_seeds, next_pos, text_len);
         if contains_accept(nfa, &current) {
             best_end = Some(next_pos);
         }
@@ -76,6 +115,7 @@ fn epsilon_closure(nfa: &Nfa, seeds: &[StateId], pos: usize, text_len: usize) ->
         }
     }
 
+    out.sort_unstable();
     out
 }
 
@@ -108,9 +148,10 @@ fn class_item_matches(item: &ClassItem, ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::automata::DfaCache;
     use crate::compile_pattern_to_nfa;
 
-    use super::longest_match_from;
+    use super::{longest_match_from, longest_match_from_with_cache};
 
     #[test]
     fn finds_longest_match_from_given_start() {
@@ -138,5 +179,20 @@ mod tests {
         let nfa = compile_pattern_to_nfa(".").expect("compiles");
         assert_eq!(longest_match_from(&nfa, "x", 0), Some(1));
         assert_eq!(longest_match_from(&nfa, "\n", 0), None);
+    }
+
+    #[test]
+    fn dfa_cache_records_hits_on_repeated_runs() {
+        let nfa = compile_pattern_to_nfa("ab+").expect("compiles");
+        let mut cache = DfaCache::new(128);
+
+        let first = longest_match_from_with_cache(&nfa, "abbbx", 0, Some(&mut cache));
+        let second = longest_match_from_with_cache(&nfa, "abbbx", 0, Some(&mut cache));
+
+        assert_eq!(first, Some(4));
+        assert_eq!(second, Some(4));
+        let metrics = cache.metrics();
+        assert!(metrics.hits > 0);
+        assert!(metrics.inserts > 0);
     }
 }
