@@ -20,6 +20,7 @@ Implemented:
 - escapes: `\d`, `\w`, `\s`, `\t`, `\n`, `\\`, `\.`
 - anchors: `^`, `$` (input boundaries only)
 - APIs: `compile`, `is_match`, `find_first`, `find_all`
+- bounded lazy DFA-style transition cache for repeated scans
 
 Deferred / out of scope:
 - captures
@@ -76,8 +77,16 @@ impl Regex {
     pub fn is_match(&self, text: &str) -> bool;
     pub fn find_first(&self, text: &str) -> Option<Match>;
     pub fn find_all<'r, 't>(&'r self, text: &'t str) -> FindAll<'r, 't>;
+    pub fn cache_metrics(&self) -> CacheMetrics;
+    pub fn clear_cache(&self);
 }
 ```
+
+## Cache Notes
+
+- The engine always remains correct via NFA simulation.
+- A bounded transition cache speeds up repeated scans for non-anchored patterns.
+- Cache metrics expose hit/miss/insert/eviction counts for profiling.
 
 ## Development
 
