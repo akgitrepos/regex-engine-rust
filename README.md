@@ -132,3 +132,7 @@ Note: these are microbenchmarks intended for reproducible relative tracking, not
 - `src/automata`: NFA model, Thompson compiler, simulation
 - `src/engine`: public matching APIs
 - `tests`: conformance and regression tests
+
+## License
+
+MIT (`LICENSE`)
