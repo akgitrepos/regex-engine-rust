@@ -102,6 +102,30 @@ Run benchmarks:
 cargo bench --bench basic
 ```
 
+## Benchmark Snapshot
+
+Command:
+
+```bash
+cargo bench --bench basic
+```
+
+Environment:
+- `rustc 1.92.0`
+- Darwin arm64 (`Apple M1 class`) from `uname -a`
+
+Recent run (Criterion time estimates):
+
+| Benchmark | Time (approx) |
+|---|---:|
+| `is_match literal` | 0.74 us |
+| `is_match class plus` | 0.88 us |
+| `is_match anchored` | 1.80 us |
+| `find_first mixed pattern` | 12.6 us |
+| `find_all repeated` | 5.78 us |
+
+Note: these are microbenchmarks intended for reproducible relative tracking, not cross-machine absolute comparisons.
+
 ## Project Layout
 
 - `src/syntax`: lexer + parser + AST validation
